@@ -1,0 +1,18 @@
+# Python 3.10-3.13 (BoxMOT belum mendukung 3.14).
+# PyTorch + torchvision versi CUDA dipasang terpisah:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+# BoxMOT dipasang dari folder clone:  pip install -e boxmot
+ultralytics>=8.4.58
+opencv-python
+gradio
+matplotlib
+numpy
+pillow
+ftfy
+regex
+tqdm
+scipy
+pandas
+scikit-learn
+# clip/clip.py masih memakai pkg_resources (dihapus di setuptools >= 81)
+setuptools<81

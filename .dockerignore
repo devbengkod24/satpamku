@@ -1,0 +1,21 @@
+# File dan folder yang diabaikan saat docker build
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyd
+
+.git/
+.gitignore
+.dockerignore
+
+# Folder virtual environment lokal
+venv/
+.venv/
+env/
+
+# Folder event / rekaman agar tidak memperbesar image
+events/pending/
+events/verified/
+
+# Data temporary atau raw dataset jika ada
+data/

@@ -1,0 +1,28 @@
+# Python cache & artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyd
+
+# Virtual Environment
+.venv/
+venv/
+env/
+
+# Model weights (semua file bobot model besar di-ignore agar tidak melebihi limit GitHub 100 MB)
+*.pth
+*.pt
+*.bin
+*.onnx
+*.engine
+model_ucf.pth
+models/
+boxmot/models/
+
+# Rekaman video event pengujian (file video & gambar besar)
+events/
+
+# Dataset & temporary files
+data/
+*.mp4
+*.avi
