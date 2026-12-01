@@ -23,14 +23,18 @@ import gradio as gr
 
 from event_recorder import open_writer
 from role_cues import describe_person
-from vad_engine import LABELS, LABELS_ID, REPO_ROOT
+from vad_engine import BEHAVIOR_CLASSES, DEFAULT_ACTIVE_GROUPS, LABELS_ID, REPO_ROOT, label_id
 
 EVENTS_ROOT = REPO_ROOT / "events"
 PENDING = EVENTS_ROOT / "pending"
 VERIFIED = EVENTS_ROOT / "verified"
 LABELS_CSV = EVENTS_ROOT / "labels.csv"
 
-CLASS_CHOICES = [f"{LABELS_ID[k]} ({k})" for k in LABELS[1:]] + ["Lainnya (Other)"]
+CLASS_CHOICES = (
+    [f"{label_id(k)} ({k})" for k in DEFAULT_ACTIVE_GROUPS]
+    + [f"{label_id(k)} ({k})" for k in BEHAVIOR_CLASSES]
+    + ["Lainnya (Other)"]
+)
 NO_EVENT = "(tidak ada event pending)"
 NO_ID = "Pelaku tidak terlihat / tidak ada di daftar ID"
 
@@ -138,17 +142,43 @@ def export_csv():
 
 # ------------------------------------------------------------------ tampilan
 def _info_md(meta: dict) -> str:
-    probs = meta.get("class_probs", {})
-    top = sorted(((v, k) for k, v in probs.items() if k != "Normal"), reverse=True)[:3]
-    top_txt = ", ".join(f"{LABELS_ID.get(k, k)} {v:.0%}" for v, k in top)
+    gprobs = meta.get("group_probs")
+    if gprobs:
+        top = sorted(((v, k) for k, v in gprobs.items()), reverse=True)
+        top_txt = ", ".join(f"{label_id(k)} {v:.0%}" for v, k in top)
+        top_label = "Probabilitas 4 kategori"
+    else:
+        probs = meta.get("class_probs", {})
+        top = sorted(((v, k) for k, v in probs.items() if k != "Normal"), reverse=True)[:3]
+        top_txt = ", ".join(f"{LABELS_ID.get(k, k)} {v:.0%}" for v, k in top)
+        top_label = "3 kelas kejahatan teratas"
+
+    trig_map = {
+        "vadclip": "VadCLIP",
+        "fence_roi": "Zona Pagar",
+        "behavior": "Perilaku",
+        "both": "VadCLIP + Zona Pagar",
+        "fence_roi+behavior": "Zona Pagar + Perilaku",
+        "vadclip+behavior": "VadCLIP + Perilaku",
+        "all": "Zona Pagar + VadCLIP + Perilaku",
+    }
+    trig_txt = trig_map.get(meta.get("trigger_source") or "vadclip", meta.get("trigger_source"))
+    raw_cls = meta.get("predicted_raw_class")
+    raw_suffix = f" · kelas mentah: `{raw_cls}`" if raw_cls else ""
+    beh_alerts = meta.get("behavior_alerts") or []
     lines = [
         f"**Dugaan model:** {meta.get('predicted_class_id', '-')} "
-        f"({meta.get('predicted_class', '-')})",
+        f"({meta.get('predicted_class', '-')})  ·  **Pemicu:** {trig_txt}{raw_suffix}",
         f"**Skor puncak:** {meta.get('peak_score', 0):.3f}  ·  "
         f"**Batas:** {meta.get('threshold', '-')}",
         f"**Sumber:** {meta.get('source', '-')}",
         f"**Terdeteksi:** {meta.get('detected_at', '-')}",
     ]
+    if beh_alerts:
+        beh_txt = ", ".join(label_id(b) for b in beh_alerts)
+        if "Crowded" in beh_alerts and meta.get("max_crowd_count"):
+            beh_txt += f" (maks. {meta['max_crowd_count']} orang)"
+        lines.append(f"**Perilaku terdeteksi:** {beh_txt}")
     persons = meta.get("persons") or []
     if persons:
         sid = meta.get("suspect_track_id")
@@ -164,7 +194,7 @@ def _info_md(meta: dict) -> str:
     if "duration_s" in meta:
         lines.append(f"**Durasi klip:** {meta['duration_s']} detik")
     if top_txt:
-        lines.append(f"**3 kelas kejahatan teratas:** {top_txt}")
+        lines.append(f"**{top_label}:** {top_txt}")
     return "\n\n".join(lines)
 
 

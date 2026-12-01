@@ -100,13 +100,129 @@ MIN_ACTIVE_SPEED = 0.3   # tinggi badan/detik: di bawah ini orang praktis diam
 
 
 def describe_person(p: dict) -> str:
-    """Ringkasan satu orang dari meta.json['persons'] untuk ditampilkan ke validator."""
+    """Ringkasan teknis satu orang dari meta.json['persons'] (untuk detail developer)."""
     r = p.get("role")
     vad = f"VadCLIP {p['max_score']:.2f}" if p.get("max_score") is not None else "VadCLIP -"
+    beh = []
+    if (p.get("running_frames") or 0) > 0:
+        spd = p.get("max_speed_bh")
+        beh.append(f"lari {spd:.1f} BH/dtk" if spd is not None else "lari")
+    if (p.get("loitering_frames") or 0) > 0:
+        dur = p.get("max_loiter_s")
+        beh.append(f"diam {dur:.1f} dtk" if dur is not None else "diam lama")
+    if (p.get("crowd_frames") or 0) > 0:
+        beh.append("kerumunan")
+    beh_txt = f"; perilaku: {', '.join(beh)}" if beh else ""
     if not r:
-        return f"ID {p['track_id']} (terlihat terlalu singkat, {vad})"
+        return f"ID {p['track_id']} (terlihat terlalu singkat, {vad}{beh_txt})"
     return (f"ID {p['track_id']} (penyerang {r['aggressor']:.2f}: mendekat {r['approach']:.2f}, "
-            f"gerak {r['speed']:.2f}, rebah {r['down']:.0%}; {vad})")
+            f"gerak {r['speed']:.2f}, rebah {r['down']:.0%}; {vad}{beh_txt})")
+
+
+def describe_person_human(p: dict, *, is_suspect: bool = False, is_intruder: bool = False) -> str:
+    """Ringkasan bahasa sehari-hari satu orang untuk tampilan operator/satpam."""
+    tid = p["track_id"]
+    if is_intruder or (p.get("intrusion_frames") or 0) > 0:
+        return f"ID {tid} — Masuk Zona Pagar"
+
+    beh_tags = []
+    if (p.get("running_frames") or 0) > 0:
+        spd = p.get("max_speed_bh")
+        beh_tags.append(f"berlari cepat ({spd:.1f}x tinggi/dtk)" if spd else "berlari cepat")
+    if (p.get("loitering_frames") or 0) > 0:
+        dur = p.get("max_loiter_s")
+        beh_tags.append(f"berlama-lama ({dur:.0f} dtk)" if dur else "berlama-lama")
+    if (p.get("crowd_frames") or 0) > 0:
+        beh_tags.append("di dalam kerumunan")
+
+    r = p.get("role")
+    if not r:
+        if beh_tags:
+            prefix = "Dugaan Pelaku" if is_suspect else "Terdeteksi"
+            return f"ID {tid} — {prefix} ({', '.join(beh_tags)})"
+        tag = "Dugaan Pelaku" if is_suspect else "Terlihat sekilas"
+        return f"ID {tid} — {tag}"
+
+    cues = list(beh_tags)
+    if r.get("down", 0) >= 0.5:
+        cues.append("terjatuh/rebah")
+    else:
+        if r.get("approach", 0) >= 0.25:
+            cues.append("mendekat cepat")
+        if r.get("contact", 0) >= 0.25:
+            cues.append("kontak dekat")
+        elif r.get("speed", 0) >= 0.6 and not any("berlari" in t for t in cues):
+            cues.append("bergerak cepat")
+
+    if is_suspect:
+        alasan = f" ({', '.join(cues)})" if cues else " (paling aktif di lokasi)"
+        return f"ID {tid} — Dugaan Pelaku{alasan}"
+    if r.get("down", 0) >= 0.5:
+        return f"ID {tid} — Diduga Korban ({', '.join(cues)})"
+    if cues:
+        return f"ID {tid} — Orang di lokasi ({', '.join(cues)})"
+    return f"ID {tid} — Orang di lokasi"
+
+
+def summarize_event_human(meta: dict) -> str:
+    """Ringkasan 1 kalimat ramah operator untuk kolom Ringkasan di tabel event."""
+    persons = meta.get("persons") or []
+    sid = meta.get("suspect_track_id")
+    intruders = set(meta.get("intrusion_track_ids") or [])
+    runners = meta.get("running_track_ids") or []
+    loiterers = meta.get("loitering_track_ids") or []
+    beh_alerts = set(meta.get("behavior_alerts") or [])
+    max_crowd = int(meta.get("max_crowd_count") or 0)
+    src = meta.get("trigger_source") or "vadclip"
+    triggers = set(meta.get("triggers") or [])
+
+    parts = []
+    if (src in ("fence_roi", "both", "fence_roi+behavior", "all") or "fence_roi" in triggers) and intruders:
+        ids_txt = ", ".join(f"ID {i}" for i in sorted(intruders))
+        parts.append(f"{ids_txt} memasuki Zona Pagar")
+
+    if runners:
+        r_txt = ", ".join(f"ID {i}" for i in runners[:3])
+        parts.append(f"{r_txt} berlari cepat")
+
+    if loiterers:
+        l_txt = ", ".join(f"ID {i}" for i in loiterers[:3])
+        parts.append(f"{l_txt} berlama-lama di area")
+
+    if "Crowded" in beh_alerts:
+        parts.append(f"Kerumunan terdeteksi (maks. {max_crowd} orang)")
+
+    beh_mentioned = set(runners) | set(loiterers)
+    if sid is not None and sid not in intruders and sid not in beh_mentioned:
+        sp = next((p for p in persons if p.get("track_id") == sid), None)
+        if sp and sp.get("role"):
+            r = sp["role"]
+            acts = []
+            if r.get("approach", 0) >= 0.25:
+                acts.append("mendekat cepat")
+            if r.get("contact", 0) >= 0.25:
+                acts.append("kontak dekat")
+            elif r.get("speed", 0) >= 0.6:
+                acts.append("bergerak cepat")
+            act_txt = " & ".join(acts) if acts else "paling aktif"
+            parts.append(f"ID {sid} {act_txt}")
+        else:
+            parts.append(f"Dugaan pelaku ID {sid}")
+
+    victims = [
+        p["track_id"] for p in persons
+        if p.get("track_id") != sid and p.get("role") and p["role"].get("down", 0) >= 0.5
+    ]
+    if victims:
+        v_txt = ", ".join(f"ID {v}" for v in victims[:2])
+        parts.append(f"{v_txt} terlihat terjatuh")
+
+    if not parts:
+        if persons:
+            parts.append(f"{len(persons)} orang terlihat, pelaku belum meyakinkan")
+        else:
+            parts.append("Anomali adegan terdeteksi (tidak ada orang terdeteksi jelas)")
+    return "; ".join(parts)
 
 
 def pick_suspects(roles):

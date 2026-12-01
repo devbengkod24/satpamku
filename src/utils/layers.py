@@ -168,14 +168,21 @@ class DistanceAdj(Module):
         super(DistanceAdj, self).__init__()
         self.sigma = Parameter(FloatTensor(1))
         self.sigma.data.fill_(0.1)
+        self._dist_cache = {}
 
     def forward(self, batch_size, max_seqlen):
         # To support batch operations
-        self.arith = np.arange(max_seqlen).reshape(-1, 1)
-        dist = pdist(self.arith, metric='cityblock').astype(np.float32)
-        self.dist = torch.from_numpy(squareform(dist)).to('cuda')
-        self.dist = torch.exp(-self.dist / torch.exp(torch.tensor(1.)))
-        self.dist = torch.unsqueeze(self.dist, 0).repeat(batch_size, 1, 1).to('cuda')
+        device = self.sigma.device
+        key = (max_seqlen, str(device))
+        base = self._dist_cache.get(key)
+        if base is None:
+            arith = np.arange(max_seqlen).reshape(-1, 1)
+            dist = pdist(arith, metric='cityblock').astype(np.float32)
+            base = torch.from_numpy(squareform(dist)).to(device)
+            base = torch.exp(-base / torch.exp(torch.tensor(1., device=device)))
+            base = torch.unsqueeze(base, 0)
+            self._dist_cache[key] = base
+        self.dist = base.expand(batch_size, -1, -1)
         return self.dist
     
 if __name__ == '__main__':

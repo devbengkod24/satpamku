@@ -114,6 +114,7 @@ class CLIPVAD(nn.Module):
 
         self.frame_position_embeddings = nn.Embedding(visual_length, visual_width)
         self.text_prompt_embeddings = nn.Embedding(77, self.embed_dim)
+        self._text_cache = {}
 
         self.initialize_parameters()
 
@@ -203,7 +204,14 @@ class CLIPVAD(nn.Module):
         visual_features = self.encode_video(visual, padding_mask, lengths)
         logits1 = self.classifier(visual_features + self.mlp2(visual_features))
 
-        text_features_ori = self.encode_textprompt(text)
+        if not self.training:
+            cache_key = (tuple(text), str(self.device))
+            text_features_ori = self._text_cache.get(cache_key)
+            if text_features_ori is None:
+                text_features_ori = self.encode_textprompt(text)
+                self._text_cache[cache_key] = text_features_ori
+        else:
+            text_features_ori = self.encode_textprompt(text)
 
         text_features = text_features_ori
         logits_attn = logits1.permute(0, 2, 1)

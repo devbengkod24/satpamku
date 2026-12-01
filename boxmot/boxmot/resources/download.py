@@ -7,6 +7,7 @@ Utility script to download and extract BoxMOT releases and MOT evaluation tools.
 """
 
 import concurrent.futures
+import inspect
 import logging
 import threading
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -96,12 +97,14 @@ def download_file(
 
     try:
         if "drive.google.com" in url or "drive.usercontent.google.com" in url:
-            downloaded = gdown.download(
-                url=url,
-                output=str(temporary),
-                quiet=False,
-                fuzzy=True,
-            )
+            gdown_kwargs: dict[str, Any] = {
+                "url": url,
+                "output": str(temporary),
+                "quiet": False,
+            }
+            if "fuzzy" in inspect.signature(gdown.download).parameters:
+                gdown_kwargs["fuzzy"] = True
+            downloaded = gdown.download(**gdown_kwargs)
             if downloaded is None or not temporary.is_file():
                 raise IOError(f"Google Drive download failed for {dest.name}")
         else:

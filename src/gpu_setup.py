@@ -42,7 +42,7 @@ def select_gpu(gpu_id: int = 0):
 
 
 def activate_gpu(gpu_id: int = None):
-    """Pastikan GPU aktif dan kembalikan torch.device untuknya."""
+    """Pastikan GPU aktif jika tersedia, atau fallback ke CPU jika tidak ada GPU."""
     if gpu_id is not None and gpu_id != _selected:
         select_gpu(gpu_id)
     elif _selected is None:
@@ -51,10 +51,18 @@ def activate_gpu(gpu_id: int = None):
     import torch
 
     if not torch.cuda.is_available():
-        raise RuntimeError(
-            f"GPU {_selected} tidak terdeteksi oleh PyTorch. Pastikan driver NVIDIA "
-            "terpasang dan PyTorch versi CUDA (bukan CPU) yang ter-install."
+        cpu_count = os.cpu_count() or 4
+        # Pada CPU hybrid modern (mis. Intel Core Ultra P+E+LPE), memakai semua
+        # core logis sering justru memperlambat PyTorch karena menunggu LPE-core.
+        default_threads = min(10, max(4, cpu_count // 2 + 1))
+        env_threads = os.environ.get("SATPAM_CPU_THREADS")
+        n_threads = int(env_threads) if env_threads and env_threads.isdigit() else default_threads
+        torch.set_num_threads(max(1, n_threads))
+        print(
+            f"[Perangkat] GPU NVIDIA tidak terdeteksi. Berjalan otomatis dalam mode CPU "
+            f"({torch.get_num_threads()}/{cpu_count} thread)."
         )
+        return torch.device("cpu")
 
     torch.cuda.set_device(0)
     torch.backends.cudnn.benchmark = True
