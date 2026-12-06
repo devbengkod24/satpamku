@@ -1,0 +1,9 @@
+redis==5.2.1
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+streamlit==1.41.1
+psutil==6.1.1
+requests==2.32.3
+opencv-python-headless==4.10.0.84
+openpyxl==3.1.5
+pytest==8.3.4

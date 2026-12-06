@@ -1,0 +1,136 @@
+x-worker-common: &worker-common
+  build: .
+  command: python worker.py
+  cpus: "0.75"
+  mem_limit: 512m
+  depends_on:
+    redis:
+      condition: service_healthy
+  environment: &worker-env
+    REDIS_URL: redis://redis:6379/0
+    HB_TTL_SEC: ${HB_TTL_SEC:-10}
+    STREAM_MODE: ${STREAM_MODE:-sim}
+    MEDIAMTX_URL: rtsp://mediamtx:8554
+  restart: unless-stopped
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: satpamku-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
+    restart: unless-stopped
+
+  worker-gpu-1:
+    <<: *worker-common
+    container_name: worker-gpu-1
+    environment:
+      <<: *worker-env
+      NODE_ID: worker-gpu-1
+      NODE_TIER: GPU
+      HW_LABEL: "RTX 4090 24GB (Sim)"
+      NODE_CAP: "4"
+      VRAM_MAX_GB: "24.0"
+
+  worker-gpu-2:
+    <<: *worker-common
+    container_name: worker-gpu-2
+    environment:
+      <<: *worker-env
+      NODE_ID: worker-gpu-2
+      NODE_TIER: GPU
+      HW_LABEL: "RTX 4090 24GB (Sim)"
+      NODE_CAP: "4"
+      VRAM_MAX_GB: "24.0"
+
+  worker-gpu-3:
+    <<: *worker-common
+    container_name: worker-gpu-3
+    environment:
+      <<: *worker-env
+      NODE_ID: worker-gpu-3
+      NODE_TIER: GPU
+      HW_LABEL: "RTX 3090 24GB (Sim)"
+      NODE_CAP: "4"
+      VRAM_MAX_GB: "24.0"
+
+  worker-cpu-1:
+    <<: *worker-common
+    container_name: worker-cpu-1
+    environment:
+      <<: *worker-env
+      NODE_ID: worker-cpu-1
+      NODE_TIER: CPU
+      HW_LABEL: "CPU OpenVINO (Sim)"
+      NODE_CAP: "4"
+      VRAM_MAX_GB: "0.0"
+
+  scheduler:
+    build: .
+    container_name: satpamku-scheduler
+    command: python scheduler.py
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      HB_TTL_SEC: ${HB_TTL_SEC:-10}
+      HYSTERESIS_SEC: ${HYSTERESIS_SEC:-10}
+      COOLDOWN_SEC: ${COOLDOWN_SEC:-30}
+      OVERLOAD_PCT: ${OVERLOAD_PCT:-85}
+      SAFE_TARGET_PCT: ${SAFE_TARGET_PCT:-65}
+      SEED_DEMO: "true"
+    restart: unless-stopped
+
+  api:
+    build: .
+    container_name: satpamku-api
+    command: uvicorn api:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      HB_TTL_SEC: ${HB_TTL_SEC:-10}
+    restart: unless-stopped
+
+  monitor:
+    build: .
+    container_name: satpamku-monitor
+    command: streamlit run monitor.py
+    ports:
+      - "8501:8501"
+    depends_on:
+      - api
+    environment:
+      API_URL: http://api:8000
+    restart: unless-stopped
+
+  mediamtx:
+    image: bluenviron/mediamtx:latest
+    container_name: satpamku-mediamtx
+    profiles: ["rtsp"]
+    ports:
+      - "8554:8554"
+    restart: unless-stopped
+
+  ffmpeg-feeder:
+    image: jrottenberg/ffmpeg:6.1-alpine
+    container_name: satpamku-ffmpeg
+    profiles: ["rtsp"]
+    depends_on:
+      - mediamtx
+    environment:
+      LIVE_HLS_URL: ${LIVE_HLS_URL:-https://livepantau.semarangkota.go.id/8f1fab5b-d79f-4517-8367-2c2be5a1f28b/video1_stream.m3u8}
+    entrypoint: ["/bin/sh", "/scripts/rtsp_feeder.sh"]
+    volumes:
+      - ./scripts:/scripts:ro
+      - ./samples:/samples
+    restart: unless-stopped
